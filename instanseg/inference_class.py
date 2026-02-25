@@ -96,7 +96,21 @@ class InstanSeg():
                 raise ImportError("tiffslide is not installed. Please use an installed image reader or run `pip install tiffslide>=2.4.0`")
 
             slide = TiffSlide(image_str)
-            img_pixel_size = slide.properties['tiffslide.mpp-x']
+
+            # Prefer OME XML PhysicalSizeX (calibrated by the scanner) over tiffslide.mpp-x
+            img_pixel_size = None
+            import re
+            desc = slide.properties.get('tiff.ImageDescription', '') or ''
+            match = re.search(r'PhysicalSizeX="([^"]+)"', desc)
+            if match:
+                try:
+                    img_pixel_size = float(match.group(1))
+                except ValueError:
+                    pass
+
+            if img_pixel_size is None:
+                img_pixel_size = slide.properties['tiffslide.mpp-x']
+
             width,height = slide.dimensions[0], slide.dimensions[1]
             num_pixels = width * height
 
@@ -233,6 +247,7 @@ class InstanSeg():
         :param image_str: The path to the image.
         """
         if self.prefered_image_reader == "tiffslide":
+            from tiffslide import TiffSlide
             slide = TiffSlide(image_str)
         # elif self.prefered_image_reader == "AICSImageIO":
         #     from aicsimageio import AICSImage
@@ -645,12 +660,22 @@ class InstanSeg():
             file_with_zarr_extension = Path(image).parent / (new_stem + ".zarr")
 
             if img_pixel_size is None or img_pixel_size > 1 or img_pixel_size < 0.1:
-                import warnings
-                warnings.warn("The image pixel size {} is not in microns.".format(img_pixel_size))
                 if pixel_size is not None:
                     img_pixel_size = pixel_size
+                elif img_pixel_size is None:
+                    raise ValueError(
+                        "No pixel size found in image metadata. "
+                        "Please provide the `pixel_size` argument in microns per pixel "
+                        "(e.g. pixel_size=0.25). This is the physical size of one pixel, "
+                        "typically between 0.1 and 1.0 µm for histology images."
+                    )
                 else:
-                    raise ValueError("The image pixel size {} is not in microns.".format(img_pixel_size))
+                    raise ValueError(
+                        f"The image metadata reports a pixel size of {img_pixel_size} µm/pixel, "
+                        "which is outside the expected range (0.1–1.0 µm). "
+                        "Please provide the correct `pixel_size` argument in microns per pixel "
+                        "(e.g. pixel_size=0.25)."
+                    )
             
             scale_factor = model_pixel_size/img_pixel_size
 
